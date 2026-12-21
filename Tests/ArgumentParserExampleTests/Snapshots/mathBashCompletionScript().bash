@@ -27,6 +27,7 @@ __math_cursor_index_in_current_word() {
 # - repeating_options: the repeating options that the current (sub)command can accept
 # - non_repeating_options: the non-repeating options that the current (sub)command can accept
 # - positional_number: value ignored
+# - completing_option: value ignored
 # - unparsed_words: unparsed words from the current command line
 #
 # modified variables:
@@ -34,21 +35,26 @@ __math_cursor_index_in_current_word() {
 # - non_repeating_flags: remove flags for this (sub)command that are already on the command line
 # - non_repeating_options: remove options for this (sub)command that are already on the command line
 # - positional_number: set to the current positional number
+# - completing_option: set when the current word is a parsed option's value
 # - unparsed_words: remove all flags, options, and option values for this (sub)command
 __math_offer_flags_options() {
     local -ir positional_count="${1}"
     positional_number=0
+    completing_option=''
 
     local was_flag_option_terminator_seen=false
-    local is_parsing_option_value=false
+    local pending_option=''
 
     local -ar unparsed_word_indices=("${!unparsed_words[@]}")
     local -i word_index
     for word_index in "${unparsed_word_indices[@]}"; do
-        if "${is_parsing_option_value}"; then
-            # This word is an option value:
-            # Reset marker for next word iff not currently the last word
-            [[ "${word_index}" -ne "${unparsed_word_indices[${#unparsed_word_indices[@]} - 1]}" ]] && is_parsing_option_value=false
+        if [[ -n "${pending_option}" ]]; then
+            # Only the value at the cursor should get option value completions.
+            if [[ "${word_index}" -eq "${unparsed_word_indices[${#unparsed_word_indices[@]} - 1]}" ]]; then
+                completing_option="${pending_option}"
+            else
+                pending_option=''
+            fi
             unset "unparsed_words[${word_index}]"
             # Do not process this word as a flag or an option
             continue
@@ -70,7 +76,7 @@ __math_offer_flags_options() {
                 # If ${word} is an option, mark that the next word to be parsed is an option value
                 local option
                 for option in "${repeating_options[@]}" "${non_repeating_options[@]}"; do
-                    [[ "${word}" = "${option}" ]] && is_parsing_option_value=true && break
+                    [[ "${word}" = "${option}" ]] && pending_option="${option}" && break
                 done
 
                 # Remove ${word} from ${non_repeating_flags} or ${non_repeating_options} so it isn't offered again
@@ -120,7 +126,7 @@ __math_offer_flags_options() {
 
     if\
         ! "${was_flag_option_terminator_seen}"\
-        && ! "${is_parsing_option_value}"\
+        && [[ -z "${pending_option}" ]]\
         && [[ ("${cur}" = -* && "${positional_number}" -ge 0) || "${positional_number}" -eq -1 ]]
     then
         COMPREPLY+=($(compgen -W "${repeating_flags[*]} ${non_repeating_flags[*]} ${repeating_options[*]} ${non_repeating_options[*]}" -- "${cur}"))
@@ -157,10 +163,13 @@ _math() {
     local -r SAP_SHELL_VERSION
 
     local -r cur="${2}"
-    local -r prev="${3}"
-
+    local completing_option
     local -i positional_number
     local -a unparsed_words=("${COMP_WORDS[@]:1:${COMP_CWORD}}")
+    # Bash may omit the empty word at the end of the command line.
+    if [[ "${COMP_CWORD}" -ge "${#COMP_WORDS[@]}" ]]; then
+        unparsed_words+=('')
+    fi
 
     local -a repeating_flags=()
     local -a non_repeating_flags=(--version -h --help)
@@ -231,7 +240,7 @@ _math_stats_average() {
     __math_offer_flags_options -1
 
     # Offer option value completions
-    case "${prev}" in
+    case "${completing_option}" in
     '--kind')
         __math_add_completions -W 'mean'$'\n''median'$'\n''mode'
         return
@@ -255,7 +264,7 @@ _math_stats_quantiles() {
     __math_offer_flags_options -1
 
     # Offer option value completions
-    case "${prev}" in
+    case "${completing_option}" in
     '--file')
         __math_add_completions -o plusdirs -fX '!*.@(txt|md)'
         return

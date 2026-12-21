@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 import ArgumentParserTestHelpers
+import Foundation
 import Testing
 
 @testable import ArgumentParser
@@ -221,6 +222,58 @@ extension MathExampleTests {
       command: "math --generate-completion-script bash")
     try expectSnapshot(actual: script, extension: "bash")
   }
+
+  #if os(macOS) || os(Linux)
+  @Test(
+    .requiresProcessExecution
+  ) func mathBashOptionValueCompletionUsesParsedContext() throws {
+    let script = try requireExecuteCommand(
+      command: "math --generate-completion-script bash")
+
+    func complete(_ words: [String]) throws -> String {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+      process.arguments =
+        [
+          "bash", "--noprofile", "--norc", "-c",
+          #"""
+          eval "$1"
+          shift
+          COMP_WORDS=(math "$@")
+          COMP_CWORD=$(("${#COMP_WORDS[@]}" - 1))
+          COMP_LINE="${COMP_WORDS[*]}"
+          COMP_POINT="${#COMP_LINE}"
+          COMPREPLY=()
+          cur="${COMP_WORDS[COMP_CWORD]}"
+          if [[ -z "$cur" ]]; then
+            unset 'COMP_WORDS[COMP_CWORD]'
+          fi
+          _math math "$cur" "${COMP_WORDS[COMP_CWORD - 1]}"
+          for candidate in "${COMPREPLY[@]}"; do
+            printf '%s\n' "$candidate"
+          done
+          """#, "bash", script,
+        ] + words
+
+      let output = Pipe()
+      process.standardOutput = output
+      try process.run()
+      let data = output.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      #expect(process.terminationStatus == 0)
+      return String(decoding: data, as: UTF8.self)
+    }
+
+    #expect(try complete(["stats", "average", "--ki"]) == "--kind\n")
+    #expect(
+      try complete(["stats", "average", "--kind", "me"]) == "mean\nmedian\n")
+    #expect(
+      try complete(["stats", "average", "--kind", ""]) == "mean\nmedian\nmode\n"
+    )
+    #expect(try complete(["stats", "average", "--", "--kind", ""]) == "")
+    #expect(try complete(["stats", "average", "--kind", "--kind", ""]) == "")
+  }
+  #endif
 
   @Test(
     .requiresProcessExecution
